@@ -82,7 +82,7 @@ our $VERSION = '0.0.1';
 This is L<POE::Wheel::FollowTail> with the below added.
 
     - It says where each file has been read to, and when given that back
-          carries on from there. See L</POSITIONS>.
+          carries on from there. See POSITIONS.
 
     - It follows a set of files instead of the one, and every event says
           which file it is for.
@@ -110,7 +110,7 @@ L<POE::Filter::Line>, and comes with out its ending.
 
     - with no position, found by a later recheck :: From the top, it being a
           file that was not there before, or from the end with a
-          C<RescanStart> of C<end>.
+          `RescanStart` of `end`.
 
     - one not a glob that is not there yet :: From the top, once it is.
 
@@ -138,8 +138,8 @@ over yet, never part way in to one.
 
 The wheel never saves positions itself. There are three parts to doing so.
 
-    - load :: Read what was saved last time and pass it to L</new> as
-          C<Positions>. On the first run there is nothing, so pass C<{}>.
+    - load :: Read what was saved last time and pass it to `new` as
+          `Positions`. On the first run there is nothing, so pass `{}`.
 
     - save on a timer :: So that a crash only costs what came since the last
           save.
@@ -178,10 +178,10 @@ Makes the wheel and starts following. Has to be called from with in a session.
 Dies on a argument it does not know or can not use.
 
     - Filename :: The file to follow, or a array ref of them. One with any of
-          C<*>, C<?>, C<[>, or C<{> in it is a glob, as L<File::Glob/bsd_glob>
+          `*`, `?`, `[`, or `{` in it is a glob, as `File::Glob::bsd_glob`
           has them. Directories a glob matches are skipped.
 
-    - InputEvent :: The event for a line. See L</EVENTS>.
+    - InputEvent :: The event for a line. See EVENTS.
 
     - ErrorEvent / ResetEvent / IdleEvent / FollowEvent / UnfollowEvent ::
           Optional. The events for the rest.
@@ -196,8 +196,8 @@ Dies on a argument it does not know or can not use.
         Default :: 10
 
     - RescanStart :: Optional. Where a file with no position that is found by
-          a recheck is read from, C<top> or C<end>. With C<top>, a old file
-          moved or linked to where a glob matches it is read in full. With C<end>, what
+          a recheck is read from, `top` or `end`. With `top`, a old file
+          moved or linked to where a glob matches it is read in full. With `end`, what
           was written to a new one before the recheck is missed.
         Default :: top
 
