@@ -79,26 +79,20 @@ our $VERSION = '0.0.1';
 
 =head1 DESCRIPTION
 
-This is L<POE::Wheel::FollowTail> for a set of files instead of the one. It
-is a wheel like any other... it belongs to the session that makes it, sends
-its events there, and stops when it is let go of. As with any wheel, make it
-and let go of it in the one session.
-
-It does the below beyond what following each file with a wheel of its own
-would.
-
-    - A file may be given as a glob. Globs are rechecked every so often, new
-          files being picked up and ones that are gone let go of.
+This is L<POE::Wheel::FollowTail> with the below added.
 
     - It says where each file has been read to, and when given that back
           carries on from there. See L</POSITIONS>.
 
-    - A line only half written when its file is rotated comes as a line of
-          its own, not stuck to the front of the first one of the new file.
+    - It follows a set of files instead of the one, and every event says
+          which file it is for.
 
-    - Making a hard link to a file, or removing one, does not have it read
-          over again. That is as long as no glob matches the link, which
-          would make it a new file.
+    - A file may be given as a glob. Globs are rechecked every so often, new
+          files being picked up and ones that are gone let go of.
+
+It is a wheel like any other... it belongs to the session that makes it, sends
+its events there, and stops when it is let go of. As with any wheel, make it
+and let go of it in the one session.
 
 It is for logs, and so for files of lines. A line ends as it does for
 L<POE::Filter::Line>, and comes with out its ending.
@@ -119,6 +113,12 @@ L<POE::Filter::Line>, and comes with out its ending.
           C<RescanStart> of C<end>.
 
     - one not a glob that is not there yet :: From the top, once it is.
+
+A file truncated while it is being followed is read from the top as well. That
+is told by it being shorter than it was, so if it is back to at least its old
+length by the next look at it, C<PollInterval> being how often that is, it is
+not noticed and the start of what is new is missed. Rotating by renaming the
+file does not have that problem.
 
 =head1 POSITIONS
 
@@ -726,21 +726,22 @@ This is free software, licensed under:
 =cut
 
 # the driver each FollowTail reads by. it reads as POE::Driver::SysRW does, and
-# is where a change to how many hard links a file has is kept from being taken
-# for a rotation.
+# also keeps up the last stat FollowTail has of the file, which is what a new one
+# is compared to at the end of the file to tell if it was rotated or truncated.
+# a read always comes just ahead of that, so each does the below to it.
 #
-# FollowTail keeps the last stat of its file, and on reaching the end of the
-# file compares it to a new one. it takes a different number of links for the
-# file having been rotated and reads it again from the top, though all that
-# makes or removes a link to a log does is that, a backup for one. a real
-# rotation changes the inode or the device, and a truncation the size, all of
-# which it compares as well, so nothing is missed by not going by the links.
+#   - the number of hard links :: Replaced with something no number is different
+#         from, so that making or removing a link to a log, as a backup may, is
+#         not taken for a rotation. The inode, device, and size are compared as
+#         well, and are what a real one changes.
 #
-# there is no telling it not to, but it always reads just ahead of comparing. so
-# each read puts something no number is different from in place of the number of
-# links it has.
+#   - the size :: Replaced with how far has been read, when at the end and that
+#         is more, so that it counts what was added since the last stat. A file
+#         smaller than how far it has been read has been truncated.
 package    # split so that PAUSE does not index it
 	POE::Wheel::ExtendedFollowTail::Driver;
+
+use Fcntl qw( SEEK_CUR );
 
 my $any_number = bless( {}, 'POE::Wheel::ExtendedFollowTail::AnyNumber' );
 
@@ -781,7 +782,8 @@ sub watch_stat_of {
 	return;
 }
 
-# reads the next of a file, called by FollowTail
+# reads the next of a file and keeps up the last stat, as said above. called by
+# FollowTail
 #
 # args:
 #   $handle :: the file handle to read from
@@ -795,13 +797,30 @@ sub watch_stat_of {
 sub get {
 	my ( $self, $handle ) = @_;
 
-	if ( defined( $self->{last_stat} ) ) {
-		# 3 is where stat has the number of links
-		$self->{last_stat}[3] = $any_number;
+	my $chunks = $self->{driver}->get($handle);
+	# FollowTail goes by what the read left in $!, which looking at the handle below
+	# may change, so it is put back after. local does not do for that, $! coming out
+	# of it as 0
+	my $read_error = $! + 0;
+
+	# not known yet when the read is one the new of FollowTail does
+	my $last_stat = $self->{last_stat};
+	if ( !defined($last_stat) ) {
+		return $chunks;
 	}
 
-	# last, as FollowTail goes by what this leaves in $!
-	return $self->{driver}->get($handle);
+	# 3 is where stat has the number of links, and 7 the size
+	$last_stat->[3] = $any_number;
+	# only a plain file has a size that how far has been read can be held to
+	if ( !defined($chunks) && -f $handle ) {
+		my $read_to = sysseek( $handle, 0, SEEK_CUR );
+		if ( defined($read_to) && $read_to > $last_stat->[7] ) {
+			$last_stat->[7] = $read_to + 0;
+		}
+	}
+	$! = $read_error;
+
+	return $chunks;
 } ## end sub get
 
 # what is put in place of the number of links, != with it always being false. it

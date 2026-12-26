@@ -74,4 +74,33 @@ is_deeply( \@lines, ['one'], 'a wheel can be let go of from its own event' );
 is( $destroyed, 4, 'and is gone' );
 cmp_ok( time - $started, '<', 10, 'and the session ends with nothing of it left to wait on' );
 
+# what a read leaves in $! is how FollowTail tells a error from the end of a
+# file, so it has to come through the driver as it was. a handle open only for
+# writing can not be read, and a pipe has no position to ask for
+{
+	my $driver = POE::Wheel::ExtendedFollowTail::Driver->new;
+	$driver->{last_stat} = [ (0) x 8 ];
+	open( my $write_only, '>>', "$dir/a.log" ) || die($!);
+	my ( $chunks, $error );
+	{
+		no warnings 'io';
+		$chunks = $driver->get($write_only);
+		$error  = $! + 0;
+	}
+	ok( !defined($chunks), 'a read that fails returns nothing' );
+	cmp_ok( $error, '!=', 0, 'and says so' );
+
+	$driver = POE::Wheel::ExtendedFollowTail::Driver->new;
+	$driver->{last_stat} = [ (0) x 8 ];
+	pipe( my $reader, my $writer ) || die($!);
+	syswrite( $writer, "one\n" );
+	close($writer);
+	is_deeply( $driver->get($reader), ["one\n"], 'a pipe is read' );
+	$chunks = $driver->get($reader);
+	$error  = $! + 0;
+	ok( !defined($chunks), 'to its end' );
+	is( $error, 0, 'which is no error' );
+	is( $driver->{last_stat}[7], 0, 'and it is not given a size' );
+}
+
 done_testing;

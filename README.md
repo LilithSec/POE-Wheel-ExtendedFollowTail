@@ -1,15 +1,13 @@
 # POE-Wheel-ExtendedFollowTail
 
 A [POE](https://metacpan.org/pod/POE) wheel that follows a set of log files.
-It is `POE::Wheel::FollowTail` for more than one file, with what following
-logs for real tends to need on top.
+It is `POE::Wheel::FollowTail` with the below added.
 
-- Files can be given as globs, which are rechecked as it runs. New files are
-  picked up and ones that are gone let go of.
 - It says where each file has been read to, and carries on from there when
   handed that back, so a clean restart neither misses lines nor repeats them.
-- A line only half written at a restart or a rotation is not lost, cut short,
-  or stuck to another one.
+- It follows a set of files instead of the one.
+- Files can be given as globs, which are rechecked as it runs. New files are
+  picked up and ones that are gone let go of.
 
 ```perl
 use POE qw( Wheel::ExtendedFollowTail );

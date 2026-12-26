@@ -6,6 +6,7 @@ use warnings;
 use Test::More;
 use lib 't/lib';
 use TailRun;
+use POE;
 
 # what has been sent holds the passed
 sub has {
@@ -256,6 +257,49 @@ tail_run(
 	],
 	[ sub { is_deeply( [ grep { !/^idle/ } @{ $_[0]{got} } ], [], 'nor does one to a file read from the end or that came later' ); }, has('idle linklate.log') ],
 );
+
+#
+# truncated just after what is new has been read, which is ahead of the size of
+# the file being looked at again. done from the event for the line, so that it
+# always is then
+#
+
+foreach my $start ( '', "one\n" ) {
+	my $log  = "$dir/cut" . length($start) . '.log';
+	my $says = length($start) ? 'one with something in it' : 'one that was empty';
+	append( $log, $start );
+	my ( $tail, @got );
+	POE::Session->create(
+		'inline_states' => {
+			'_start' => sub {
+				$tail = POE::Wheel::ExtendedFollowTail->new(
+					'Filename'     => $log,
+					'InputEvent'   => 'line',
+					'ResetEvent'   => 'reset',
+					'PollInterval' => 0.05,
+				);
+				$_[KERNEL]->delay( 'add' => 0.3 );
+				$_[KERNEL]->delay( 'more' => 0.8 );
+				$_[KERNEL]->delay( 'stop' => 1.5 );
+			},
+			'add'  => sub { append( $log, "a line longer than what comes after\nunfin" ); },
+			'line' => sub {
+				push( @got, $_[ARG0] );
+				if ( $_[ARG0] =~ /^a line/ ) {
+					truncate( $log, 0 ) || die($!);
+				}
+			},
+			'reset' => sub { push( @got, 'reset' ); },
+			'more'  => sub { append( $log, "new\n" ); },
+			'stop'  => sub {
+				is_deeply( $tail->positions->{$log}, { 'inode' => inode_of($log), 'offset' => 4 }, $says . ', truncated as soon as it is read, has the position of what it now is' );
+				undef($tail);
+			},
+		}
+	);
+	POE::Kernel->run;
+	is_deeply( \@got, [ 'a line longer than what comes after', 'unfin', 'reset', 'new' ], 'and it is a reset, nothing after being missed' );
+} ## end foreach my $start ( '', "one\n" )
 
 #
 # what is sent
