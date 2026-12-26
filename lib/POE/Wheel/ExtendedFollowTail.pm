@@ -6,7 +6,7 @@ use warnings;
 use Carp         qw( croak );
 use File::Glob   qw( bsd_glob );
 use Scalar::Util qw( weaken );
-use POE          qw( Wheel Wheel::FollowTail Filter::Line );
+use POE          qw( Wheel Wheel::FollowTail Driver::SysRW Filter::Line );
 use parent -norequire, 'POE::Wheel';
 
 =head1 NAME
@@ -95,6 +95,10 @@ would.
 
     - A line only half written when its file is rotated comes as a line of
           its own, not stuck to the front of the first one of the new file.
+
+    - Making a hard link to a file, or removing one, does not have it read
+          over again. That is as long as no glob matches the link, which
+          would make it a new file.
 
 It is for logs, and so for files of lines. A line ends as it does for
 L<POE::Filter::Line>, and comes with out its ending.
@@ -193,7 +197,7 @@ Dies on a argument it does not know or can not use.
 
     - RescanStart :: Optional. Where a file with no position that is found by
           a recheck is read from, C<top> or C<end>. With C<top>, a old file
-          moved to where a glob matches it is read in full. With C<end>, what
+          moved or linked to where a glob matches it is read in full. With C<end>, what
           was written to a new one before the recheck is missed.
         Default :: top
 
@@ -588,9 +592,11 @@ sub _follow {
 	# the filter is made here and not left to FollowTail, as it is what has the
 	# half written lines and there is no asking the wheel for it
 	my $filter = POE::Filter::Line->new;
+	my $driver = POE::Wheel::ExtendedFollowTail::Driver->new;
 	my $tail   = POE::Wheel::FollowTail->new(
 		'Filename'     => $file,
 		'Filter'       => $filter,
+		'Driver'       => $driver,
 		'PollInterval' => $self->{poll},
 		'InputEvent'   => $self->{states}{input},
 		'ErrorEvent'   => $self->{states}{error},
@@ -598,6 +604,7 @@ sub _follow {
 		'IdleEvent'    => $self->{states}{idle},
 		defined($offset) ? ( 'Seek' => $offset ) : (),
 	);
+	$driver->watch_stat_of($tail);
 	$self->{following}{$file} = { 'tail' => $tail, 'filter' => $filter };
 	$self->{file_of}{ $tail->ID } = $file;
 
@@ -717,5 +724,91 @@ This is free software, licensed under:
   option) any later version.
 
 =cut
+
+# the driver each FollowTail reads by. it reads as POE::Driver::SysRW does, and
+# is where a change to how many hard links a file has is kept from being taken
+# for a rotation.
+#
+# FollowTail keeps the last stat of its file, and on reaching the end of the
+# file compares it to a new one. it takes a different number of links for the
+# file having been rotated and reads it again from the top, though all that
+# makes or removes a link to a log does is that, a backup for one. a real
+# rotation changes the inode or the device, and a truncation the size, all of
+# which it compares as well, so nothing is missed by not going by the links.
+#
+# there is no telling it not to, but it always reads just ahead of comparing. so
+# each read puts something no number is different from in place of the number of
+# links it has.
+package    # split so that PAUSE does not index it
+	POE::Wheel::ExtendedFollowTail::Driver;
+
+my $any_number = bless( {}, 'POE::Wheel::ExtendedFollowTail::AnyNumber' );
+
+# makes the driver
+#
+# args:
+#   none
+#
+# returns:
+#   the driver, a object with the below in it
+#     driver    :: the POE::Driver::SysRW that does the reading
+#     last_stat :: the array ref a FollowTail has its last stat in, or undef till
+#                  watch_stat_of has been called
+#
+# example:
+#   my $driver = POE::Wheel::ExtendedFollowTail::Driver->new;
+sub new {
+	return bless( { 'driver' => POE::Driver::SysRW->new, 'last_stat' => undef } );
+}
+
+# tells it what FollowTail it is the driver of, which can not be done by new as
+# the driver has to be made first. only the array of the stat is held, which
+# FollowTail changes in place, so neither keeps the other from being let go of.
+#
+# args:
+#   $tail :: the POE::Wheel::FollowTail that was made with this driver
+#
+# returns:
+#   nothing
+#
+# example:
+#   $driver->watch_stat_of($tail);
+sub watch_stat_of {
+	my ( $self, $tail ) = @_;
+
+	$self->{last_stat} = $tail->[ POE::Wheel::FollowTail::SELF_LAST_STAT() ];
+
+	return;
+}
+
+# reads the next of a file, called by FollowTail
+#
+# args:
+#   $handle :: the file handle to read from
+#
+# returns:
+#   as get of POE::Driver::SysRW does, a array ref of what was read, or undef at
+#   the end of the file or on a error, $! being true for the latter
+#
+# example:
+#   my $chunks = $driver->get($handle);
+sub get {
+	my ( $self, $handle ) = @_;
+
+	if ( defined( $self->{last_stat} ) ) {
+		# 3 is where stat has the number of links
+		$self->{last_stat}[3] = $any_number;
+	}
+
+	# last, as FollowTail goes by what this leaves in $!
+	return $self->{driver}->get($handle);
+} ## end sub get
+
+# what is put in place of the number of links, != with it always being false. it
+# is a object with nothing in it, there being no more to it than that
+package    # split so that PAUSE does not index it
+	POE::Wheel::ExtendedFollowTail::AnyNumber;
+
+use overload '!=' => sub { return 0; };
 
 1;    # End of POE::Wheel::ExtendedFollowTail
